@@ -1,8 +1,9 @@
-import { allSearchableIds, houseRules, rulePacks, START_MINUTE } from '../content'
-import type { RulePackId, ScenarioDefinition } from '../types'
+import { allSearchableIds, houseRules, npcs, rulePacks, START_MINUTE } from '../content'
+import type { NpcId, RulePackId, ScenarioDefinition } from '../types'
 import { createSeededRandom, normalizeSeed } from './random'
 
 const rulePackIds = Object.keys(rulePacks) as RulePackId[]
+const npcIds = Object.keys(npcs) as NpcId[]
 export const cluePlacementTiers = {
   early: ['guest-clock', 'hall-frames', 'living-tv', 'kitchen-cabinet'],
   middle: ['kitchen-bin', 'study-drawer', 'stairs-scratches'],
@@ -36,21 +37,33 @@ export function createScenario(seed: number): ScenarioDefinition {
   })
 
   const falsifiableRules = houseRules.filter((rule) => rule.id !== 'rule-midnight')
+  const npcRequestOrders = Object.fromEntries(npcIds.map((npcId) => [
+    npcId,
+    random.shuffle(npcs[npcId].requests.map((_, index) => index)),
+  ])) as Record<NpcId, number[]>
   return {
     seed: normalizedSeed,
     activeRulePackId,
     falseHouseRuleId: falsifiableRules[random.integer(falsifiableRules.length)]!.id,
+    deathLimit: 3 + random.integer(3),
     cluePlacements,
     npcRouteOffsets: {
       maid: random.integer(4),
       oldMan: random.integer(4),
       girl: random.integer(4),
     },
+    npcRequestOrders,
   }
 }
 
 export function scenarioFingerprint(scenario: ScenarioDefinition): string {
-  return [scenario.activeRulePackId, scenario.falseHouseRuleId, ...Object.entries(scenario.cluePlacements).sort()].join('|')
+  return [
+    scenario.activeRulePackId,
+    scenario.falseHouseRuleId,
+    scenario.deathLimit,
+    ...Object.entries(scenario.cluePlacements).sort(),
+    ...Object.entries(scenario.npcRequestOrders).sort(),
+  ].join('|')
 }
 
 export function getNpcRoom(

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { useGameStore } from '../game/store'
+import { hasSavedGame, useGameStore } from '../game/store'
 
 const game = useGameStore()
 const seedInput = ref('')
-const hasSave = ref(typeof localStorage !== 'undefined' && Boolean(localStorage.getItem('strange-house-save-v2')))
+const hasSave = ref(hasSavedGame())
 const parsedSeed = computed(() => {
   const value = Number.parseInt(seedInput.value, 10)
   return Number.isFinite(value) ? value : undefined
@@ -24,7 +24,11 @@ function continueGame(): void {
     <div class="intro-rule" aria-hidden="true">住户守则 · 第六条已被撕去</div>
     <div class="intro-content">
       <p class="eyebrow">规则推理生存游戏</p>
-      <h1>槐安路<span>17</span>号</h1>
+      <h1>失序<span>规则</span></h1>
+      <div class="intro-chapter">
+        <span>第一章</span>
+        <strong>槐安路17号</strong>
+      </div>
       <p class="intro-lead">
         你在一栋陌生住宅中醒来。正门没有锁孔，住户各自遵守着不同的规则——其中一个并不是人。
       </p>
@@ -37,7 +41,7 @@ function continueGame(): void {
       <ul class="intro-features">
         <li>只能看见当前房间</li>
         <li>每次行动都会推进时间</li>
-        <li>规则、线索与怪物每局重新组合</li>
+        <li>新案件随机生成，死亡重试时规律不变</li>
       </ul>
 
       <div class="intro-actions">
@@ -53,6 +57,6 @@ function continueGame(): void {
         </label>
       </details>
     </div>
-    <p class="intro-footnote">当前原型：第一章 · 夜间住户</p>
+    <p class="intro-footnote">DISORDERED RULES · CHAPTER 01</p>
   </section>
 </template>

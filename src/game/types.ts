@@ -9,12 +9,35 @@ export type RoomId =
   | 'masterBedroom'
 
 export type NpcId = 'maid' | 'oldMan' | 'girl'
-export type RulePackId = 'consent' | 'encounter' | 'gift'
+export type RulePackId =
+  | 'maid-agree-once'
+  | 'maid-agree-three'
+  | 'maid-refuse'
+  | 'encounter'
+  | 'oldman-silence'
+  | 'gift'
+  | 'girl-refuse-gift'
 export type GamePhase = 'intro' | 'playing' | 'won' | 'dead'
-export type DialogueChoice = 'agree' | 'refuse' | 'question' | 'ignore'
+export type DialogueChoice = 'agree' | 'silent' | 'refuse'
+export type RequestKind = 'help' | 'identity' | 'invitation' | 'gift'
 export type RuleVerdict = 'unknown' | 'trusted' | 'suspicious' | 'false'
-export type DeductionTrigger = 'repeatedAgreement' | 'multiRoomConversation' | 'acceptObject'
-export type DeductionCondition = 'thirdAgreement' | 'thirdRoom' | 'returnBefore2330'
+export type DeductionTrigger =
+  | 'answerAgreement'
+  | 'repeatedAgreement'
+  | 'answerRefusal'
+  | 'multiRoomConversation'
+  | 'repeatedSilence'
+  | 'acceptObject'
+  | 'refuseObject'
+export type DeductionCondition =
+  | 'firstAgreement'
+  | 'thirdAgreement'
+  | 'firstRefusal'
+  | 'thirdRoom'
+  | 'secondSilence'
+  | 'returnBefore2330'
+  | 'firstGiftRefusal'
+export type DiscoveryVisual = 'paper' | 'photo' | 'mirror' | 'object' | 'mark' | 'door'
 
 export interface ExitDefinition {
   roomId: RoomId
@@ -25,7 +48,16 @@ export interface SearchableDefinition {
   id: string
   label: string
   description: string
+  visual: DiscoveryVisual
   sanityCost?: number
+}
+
+export interface InspectionDiscovery {
+  visual: DiscoveryVisual
+  actionLabel: string
+  observation: string
+  evidenceTitle: string | null
+  evidenceContent: string | null
 }
 
 export interface RoomDefinition {
@@ -36,7 +68,12 @@ export interface RoomDefinition {
   lowSanityDescription: string
   exits: ExitDefinition[]
   searchables: SearchableDefinition[]
-  mapPosition: { x: number; y: number }
+  mapPosition: { x: number; y: number; width: number; height: number }
+}
+
+export interface NpcRequestDefinition {
+  kind: RequestKind
+  text: string
 }
 
 export interface NpcDefinition {
@@ -46,7 +83,7 @@ export interface NpcDefinition {
   description: string
   routes: RoomId[]
   opening: string
-  requests: string[]
+  requests: NpcRequestDefinition[]
 }
 
 export interface ClueDefinition {
@@ -83,8 +120,10 @@ export interface ScenarioDefinition {
   seed: number
   activeRulePackId: RulePackId
   falseHouseRuleId: string
+  deathLimit: number
   cluePlacements: Record<string, string>
   npcRouteOffsets: Record<NpcId, number>
+  npcRequestOrders: Record<NpcId, number[]>
 }
 
 export interface GameLogEntry {
@@ -96,6 +135,7 @@ export interface GameLogEntry {
 
 export interface RuleProgress {
   consecutiveAgrees: number
+  consecutiveOldManSilences: number
   conversationRooms: RoomId[]
   carryingDoll: boolean
   dollReturned: boolean
@@ -108,7 +148,7 @@ export interface DeductionDraft {
 }
 
 export interface PersistedGameState {
-  version: 2
+  version: 5
   phase: GamePhase
   scenario: ScenarioDefinition | null
   minute: number
@@ -120,6 +160,8 @@ export interface PersistedGameState {
   inventory: string[]
   ruleProgress: RuleProgress
   observedRulePackIds: RulePackId[]
+  deathCount: number
+  rulesBriefingPending: boolean
   npcConversationCounts: Record<NpcId, number>
   hasRulebook: boolean
   falseRuleDiscovered: boolean

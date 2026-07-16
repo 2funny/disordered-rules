@@ -4,6 +4,7 @@ import { computed } from 'vue'
 import {
   deductionConditionOptions,
   deductionTriggerOptions,
+  falseRuleEvidence,
   houseRules,
   npcs,
 } from '../game/content'
@@ -25,7 +26,6 @@ const {
   houseRuleVerdicts,
   deductionDraft,
   deductionReady,
-  matchingMajorClueCount,
   currentRoomId,
   scenario,
 } = storeToRefs(game)
@@ -33,8 +33,7 @@ const {
 const verdictLabels: Record<RuleVerdict, string> = {
   unknown: '未判断', trusted: '可信', suspicious: '可疑', false: '判定为假',
 }
-const falseRuleIndex = computed(() => houseRules.findIndex((rule) => rule.id === scenario.value?.falseHouseRuleId))
-const falseRule = computed(() => houseRules[falseRuleIndex.value])
+const ruleEvidence = computed(() => scenario.value ? falseRuleEvidence[scenario.value.falseHouseRuleId] : '')
 const totalClueCount = computed(() => discoveredClueIds.value.length + (falseRuleDiscovered.value ? 1 : 0))
 const hasCompleteDeduction = computed(() => Boolean(
   deductionDraft.value.npcId
@@ -69,7 +68,7 @@ function attemptEscape(): void {
       </header>
 
       <section>
-        <div class="notebook-section-title"><h2>住户守则</h2><span>{{ hasRulebook ? '点击标签改变判断' : '尚未获得' }}</span></div>
+        <div class="notebook-section-title"><h2>开局住户守则</h2><span>{{ hasRulebook ? '违反有效条目会死亡' : '尚未获得' }}</span></div>
         <div v-if="!hasRulebook" class="notebook-locked-block">
           守则不在你身上。书房中也许保存着住户使用过的版本。
         </div>
@@ -82,9 +81,10 @@ function attemptEscape(): void {
               </button>
             </li>
           </ol>
-          <article v-if="falseRuleDiscovered && falseRule" class="rule-proof">
-            <strong>守则校订记录</strong>
-            <p>第{{ falseRuleIndex + 1 }}条旁盖着“今晚作废”的红章。你仍需在上方将它标记为假。</p>
+          <article v-if="falseRuleDiscovered && ruleEvidence" class="rule-proof">
+            <strong>住户名册夹页</strong>
+            <p>{{ ruleEvidence }}</p>
+            <p>将这份记录与守则逐条对照，再标记你的判断。</p>
           </article>
         </template>
       </section>
@@ -108,7 +108,7 @@ function attemptEscape(): void {
             <span :class="{ complete: inspectedIds.includes('front-door') }">检查正门</span>
             <span :class="{ complete: discoveredClueIds.length >= 5 }">线索 {{ Math.min(discoveredClueIds.length, 5) }} / 5</span>
             <span :class="{ complete: visitedRoomIds.includes('masterBedroom') }">抵达主卧</span>
-            <span :class="{ complete: observedRulePackIds.length > 0 }">观察规则异常</span>
+            <span :class="{ complete: observedRulePackIds.length > 0 }">观察或死亡确认规律</span>
             <span :class="{ complete: falseRuleCorrectlyMarked }">识别错误守则</span>
           </div>
         </div>
@@ -137,13 +137,8 @@ function attemptEscape(): void {
               </select>
             </label>
           </div>
-          <p
-            v-if="hasCompleteDeduction"
-            class="deduction-evidence"
-            :class="{ complete: matchingMajorClueCount >= 3 }"
-          >
-            当前组合的关键证据 <strong>{{ matchingMajorClueCount }} / 3</strong>
-            <span v-if="matchingMajorClueCount < 3">，还需继续调查。</span>
+          <p v-if="hasCompleteDeduction" class="deduction-evidence complete">
+            三个要素已经记录。正门只会在正式陈述后回应这份结论。
           </p>
           <p v-else class="deduction-evidence">
             完成三个选项后，将显示当前组合对应的关键证据数量。

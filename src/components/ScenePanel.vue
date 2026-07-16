@@ -3,7 +3,11 @@ import { storeToRefs } from 'pinia'
 import { computed } from 'vue'
 import { npcs } from '../game/content'
 import { useGameStore } from '../game/store'
-import type { DialogueChoice, NpcId } from '../game/types'
+import type { DialogueChoice, InspectionDiscovery, NpcId } from '../game/types'
+
+const emit = defineEmits<{
+  discover: [discovery: InspectionDiscovery]
+}>()
 
 const game = useGameStore()
 const {
@@ -19,19 +23,21 @@ const roomDescription = computed(() => sanity.value <= 35 ? currentRoom.value.lo
 
 const choices: { id: DialogueChoice; label: string }[] = [
   { id: 'agree', label: '同意' },
+  { id: 'silent', label: '沉默' },
   { id: 'refuse', label: '拒绝' },
-  { id: 'question', label: '反问' },
-  { id: 'ignore', label: '无视' },
 ]
 
 function currentRequest(npcId: NpcId): string {
-  const npc = npcs[npcId]
-  const count = npcConversationCounts.value[npcId]
-  return npc.requests[Math.min(count, npc.requests.length - 1)] ?? npc.requests[0] ?? ''
+  return game.getCurrentNpcRequest(npcId).text
 }
 
 function talk(npcId: NpcId, choice: DialogueChoice): void {
   game.talkTo(npcId, choice)
+}
+
+function inspect(searchableId: string): void {
+  const discovery = game.inspect(searchableId)
+  if (discovery) emit('discover', discovery)
 }
 </script>
 
@@ -78,7 +84,7 @@ function talk(npcId: NpcId, choice: DialogueChoice): void {
             :key="item.id"
             type="button"
             :disabled="inspectedIds.includes(item.id)"
-            @click="game.inspect(item.id)"
+            @click="inspect(item.id)"
           >
             <span>{{ item.label }}</span><small>{{ inspectedIds.includes(item.id) ? '已调查' : '+10分钟' }}</small>
           </button>

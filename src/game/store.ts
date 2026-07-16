@@ -1,7 +1,10 @@
 import { defineStore } from 'pinia'
 import {
+  ambientEvents,
   clues,
+  deathLimitHints,
   FINAL_DEADLINE_MINUTE,
+  falseRuleEvidence,
   houseRules,
   npcs,
   rooms,
@@ -15,16 +18,24 @@ import type {
   DeductionTrigger,
   DialogueChoice,
   GameLogEntry,
+  InspectionDiscovery,
   NpcId,
+  NpcRequestDefinition,
   PersistedGameState,
   RoomId,
   RuleVerdict,
   ScenarioDefinition,
 } from './types'
 
-const SAVE_KEY = 'strange-house-save-v2'
+const SAVE_KEY = 'disordered-rules-save-v5'
+const LEGACY_SAVE_KEYS = ['disordered-rules-save-v4', 'disordered-rules-save-v3', 'disordered-rules-save-v2', 'strange-house-save-v2', 'strange-house-save-v1']
 const KNOCK_MINUTE = 22 * 60 + 30
 const npcIds = Object.keys(npcs) as NpcId[]
+
+export function hasSavedGame(): boolean {
+  if (typeof localStorage === 'undefined') return false
+  return [SAVE_KEY, ...LEGACY_SAVE_KEYS].some((key) => Boolean(localStorage.getItem(key)))
+}
 
 function getNpcIdsAtRoom(
   scenario: ScenarioDefinition,
@@ -37,9 +48,20 @@ function getNpcIdsAtRoom(
   })
 }
 
+function getScenarioNpcRequest(
+  scenario: ScenarioDefinition,
+  npcId: NpcId,
+  conversationCount: number,
+): NpcRequestDefinition {
+  const requests = npcs[npcId].requests
+  const order = scenario.npcRequestOrders[npcId]
+  const requestIndex = order[conversationCount % order.length] ?? 0
+  return requests[requestIndex] ?? requests[0]!
+}
+
 function createInitialState(): PersistedGameState {
   return {
-    version: 2,
+    version: 5,
     phase: 'intro',
     scenario: null,
     minute: START_MINUTE,
@@ -51,13 +73,16 @@ function createInitialState(): PersistedGameState {
     inventory: [],
     ruleProgress: {
       consecutiveAgrees: 0,
+      consecutiveOldManSilences: 0,
       conversationRooms: [],
       carryingDoll: false,
       dollReturned: false,
     },
     observedRulePackIds: [],
+    deathCount: 0,
+    rulesBriefingPending: false,
     npcConversationCounts: { maid: 0, oldMan: 0, girl: 0 },
-    hasRulebook: false,
+    hasRulebook: true,
     falseRuleDiscovered: false,
     knockPending: false,
     knockResolved: false,
@@ -71,7 +96,14 @@ function createInitialState(): PersistedGameState {
 }
 
 function isPersistedState(value: unknown): value is PersistedGameState {
-  return typeof value === 'object' && value !== null && 'version' in value && value.version === 2
+  return typeof value === 'object' && value !== null && 'version' in value && value.version === 5
+}
+
+function getLegacyScenarioSeed(value: unknown): number | null {
+  if (typeof value !== 'object' || value === null || !('scenario' in value)) return null
+  const scenario = value.scenario
+  if (typeof scenario !== 'object' || scenario === null || !('seed' in scenario)) return null
+  return typeof scenario.seed === 'number' && Number.isFinite(scenario.seed) ? scenario.seed : null
 }
 
 export const useGameStore = defineStore('game', {
@@ -117,6 +149,11 @@ export const useGameStore = defineStore('game', {
         && this.falseRuleCorrectlyMarked
     },
     canContinue: (state) => state.phase === 'playing' && state.scenario !== null,
+    canRetryCase: (state) => Boolean(
+      state.phase === 'dead'
+      && state.scenario
+      && state.deathCount < state.scenario.deathLimit,
+    ),
   },
 
   actions: {
@@ -124,18 +161,34 @@ export const useGameStore = defineStore('game', {
       Object.assign(this, createInitialState())
       this.scenario = createScenario(seed)
       this.phase = 'playing'
+      this.rulesBriefingPending = true
       this.addLog('normal', '你在陌生的客房醒来。墙内的时钟刚走过八点半，正门方向传来锁舌滑动的声音。')
-      this.addLog('warning', '必须在午夜前找出怪物规律。住户守则也未必全部可信。')
+      this.addLog('warning', '床边压着一页住户守则。违反仍然生效的条目会立刻死亡，但其中一条可能经过伪造。')
+      this.addLog('normal', deathLimitHints[this.scenario.deathLimit] ?? '房间里有一些难以解释的旧痕迹。')
       this.persist()
     },
 
     loadSavedGame(): boolean {
       try {
-        const raw = localStorage.getItem(SAVE_KEY)
+        const sourceKey = [SAVE_KEY, ...LEGACY_SAVE_KEYS].find((key) => localStorage.getItem(key))
+        if (!sourceKey) return false
+        const raw = localStorage.getItem(sourceKey)
         if (!raw) return false
         const parsed: unknown = JSON.parse(raw)
-        if (!isPersistedState(parsed)) return false
+        if (!isPersistedState(parsed)) {
+          const legacySeed = getLegacyScenarioSeed(parsed)
+          if (legacySeed === null) return false
+          this.startNewGame(legacySeed)
+          localStorage.removeItem(sourceKey)
+          this.addLog('warning', '案件规则已更新。旧调查按原案件编号重新开始。')
+          this.persist()
+          return true
+        }
         Object.assign(this, parsed)
+        if (sourceKey !== SAVE_KEY) {
+          this.persist()
+          localStorage.removeItem(sourceKey)
+        }
         return true
       } catch {
         return false
@@ -150,7 +203,7 @@ export const useGameStore = defineStore('game', {
     clearSave() {
       if (typeof localStorage !== 'undefined') {
         localStorage.removeItem(SAVE_KEY)
-        localStorage.removeItem('strange-house-save-v1')
+        LEGACY_SAVE_KEYS.forEach((key) => localStorage.removeItem(key))
       }
     },
 
@@ -161,6 +214,11 @@ export const useGameStore = defineStore('game', {
       if (this.logs.length > 100) this.logs.shift()
     },
 
+    acknowledgeRulesBriefing() {
+      this.rulesBriefingPending = false
+      this.persist()
+    },
+
     moveTo(roomId: RoomId) {
       if (this.phase !== 'playing' || this.knockPending) return
       const exit = rooms[this.currentRoomId].exits.find((candidate) => candidate.roomId === roomId)
@@ -169,65 +227,89 @@ export const useGameStore = defineStore('game', {
       this.currentRoomId = roomId
       if (!this.visitedRoomIds.includes(roomId)) this.visitedRoomIds.push(roomId)
       this.addLog('normal', `你来到${rooms[roomId].name}。`, completionMinute)
-      this.advanceTime(5)
+      this.advanceTime(5, false)
     },
 
-    inspect(searchableId: string) {
-      if (this.phase !== 'playing' || this.knockPending || this.inspectedIds.includes(searchableId)) return
+    getCurrentNpcRequest(npcId: NpcId): NpcRequestDefinition {
+      if (!this.scenario) return npcs[npcId].requests[0]!
+      return getScenarioNpcRequest(this.scenario, npcId, this.npcConversationCounts[npcId])
+    },
+
+    inspect(searchableId: string): InspectionDiscovery | null {
+      if (this.phase !== 'playing' || this.knockPending || this.inspectedIds.includes(searchableId)) return null
       const searchable = rooms[this.currentRoomId].searchables.find((candidate) => candidate.id === searchableId)
-      if (!searchable || !this.scenario) return
+      if (!searchable || !this.scenario) return null
       const completionMinute = this.minute + 10
+      const clueId = this.scenario.cluePlacements[searchableId]
+      const foundClue = clueId ? clues[clueId] : null
+      const discovery: InspectionDiscovery = {
+        visual: searchable.visual,
+        actionLabel: searchable.label,
+        observation: searchable.description,
+        evidenceTitle: foundClue?.title ?? null,
+        evidenceContent: foundClue?.content ?? null,
+      }
       this.inspectedIds.push(searchableId)
       this.addLog('normal', searchable.description, completionMinute)
 
       if (searchableId === 'study-register') {
         this.hasRulebook = true
         this.falseRuleDiscovered = true
-        const falseRuleIndex = houseRules.findIndex((rule) => rule.id === this.scenario!.falseHouseRuleId)
-        const falseRule = houseRules[falseRuleIndex]
+        discovery.evidenceTitle = '住户名册夹页'
+        discovery.evidenceContent = falseRuleEvidence[this.scenario.falseHouseRuleId] ?? null
         this.addLog(
           'clue',
-          `发现《守则校订记录》：第${falseRuleIndex + 1}条“${falseRule?.text ?? ''}”旁盖着今晚作废的红章。`,
+          '发现《住户名册夹页》：夹页记录与现行守则存在一处明显矛盾，需要结合内容自行判断。',
           completionMinute,
         )
       }
 
-      const clueId = this.scenario.cluePlacements[searchableId]
       if (clueId && !this.discoveredClueIds.includes(clueId)) {
         this.discoveredClueIds.push(clueId)
         this.addLog('clue', `发现线索《${clues[clueId].title}》：${clues[clueId].content}`, completionMinute)
       }
 
-      if (searchableId === 'east-mirror' && this.scenario.falseHouseRuleId !== 'rule-mirror') {
+      const violatedMirrorRule = searchableId === 'east-mirror' && this.scenario.falseHouseRuleId !== 'rule-mirror'
+      if (violatedMirrorRule) {
         this.addLog('danger', '镜布落地后，镜中的你没有同步转身。你违反了一条仍然有效的守则。', completionMinute)
-        this.changeSanity(-16)
       }
       if (searchable.sanityCost) this.changeSanity(-searchable.sanityCost)
       this.advanceTime(10)
+      if (violatedMirrorRule && this.phase === 'playing') {
+        this.die('违反住户守则', '白布完全落地。镜中的人替你转过身，而现实中的身体再也没有动过。')
+      }
+      return discovery
     },
 
     talkTo(npcId: NpcId, choice: DialogueChoice) {
       if (this.phase !== 'playing' || this.knockPending || !this.scenario || !this.visibleNpcIds.includes(npcId)) return
       const npc = npcs[npcId]
       const conversationCount = this.npcConversationCounts[npcId]
-      const request = npc.requests[Math.min(conversationCount, npc.requests.length - 1)] ?? npc.requests[0] ?? ''
+      const request = getScenarioNpcRequest(this.scenario, npcId, conversationCount)
       const completionMinute = this.minute + 5
       const choiceText: Record<DialogueChoice, string> = {
         agree: '你表示同意。',
+        silent: '你保持沉默，没有作出回应。',
         refuse: '你明确拒绝。',
-        question: '你没有回答，反而追问了对方。',
-        ignore: '你保持沉默，移开了视线。',
       }
-      this.addLog('normal', `${npc.name}：${request} ${choiceText[choice]}`, completionMinute)
+      this.addLog('normal', `${npc.name}：${request.text} ${choiceText[choice]}`, completionMinute)
       this.npcConversationCounts[npcId] += 1
 
-      if (npcId === 'maid' && choice !== 'agree' && this.scenario.falseHouseRuleId !== 'rule-maid') {
-        this.addLog('danger', '墙内传来餐具碰撞声。房子不喜欢你拒绝女佣，但这并不代表她值得相信。', completionMinute)
-        this.changeSanity(-8)
-      }
-      if (npcId === 'oldMan' && conversationCount === 0 && choice === 'agree' && this.scenario.falseHouseRuleId !== 'rule-name') {
-        this.addLog('danger', '你说出“客房”时，走廊尽头有人用你的声音重复了一遍。', completionMinute)
-        this.changeSanity(-12)
+      const violatedHelpRule = request.kind === 'help'
+        && choice !== 'agree'
+        && this.scenario.falseHouseRuleId !== 'rule-help'
+      const violatedIdentityRule = request.kind === 'identity'
+        && choice !== 'silent'
+        && this.scenario.falseHouseRuleId !== 'rule-identity'
+      if (violatedHelpRule || violatedIdentityRule) {
+        this.advanceTime(5)
+        if (this.phase === 'playing') {
+          const text = violatedHelpRule
+            ? '你没有答应这次帮忙。说话声消失后，墙内伸出的手把你拖进了住户使用的窄门。'
+            : '你对身份询问作出了回应。对方还没听完，住户名册便自行补全了你的全部经历。'
+          this.die('违反住户守则', text)
+        }
+        return
       }
 
       const result = evaluateDialogueRule({
@@ -235,6 +317,7 @@ export const useGameStore = defineStore('game', {
         npcId,
         roomId: this.currentRoomId,
         choice,
+        requestKind: request.kind,
         progress: this.ruleProgress,
       })
       this.ruleProgress = result.progress
@@ -247,7 +330,7 @@ export const useGameStore = defineStore('game', {
         this.changeSanity(-10)
       }
       this.advanceTime(5)
-      if (result.deathText && this.phase === 'playing') this.die('规则成立', result.deathText)
+      if (result.deathText && this.phase === 'playing') this.die('隐藏规律成立', result.deathText, true)
     },
 
     resolveKnock(openDoor: boolean) {
@@ -259,13 +342,15 @@ export const useGameStore = defineStore('game', {
         if (this.scenario.falseHouseRuleId === 'rule-knock') {
           this.addLog('clue', '门外没有人，只有一张写着“这一条今晚不生效”的空白便签。', completionMinute)
         } else {
-          this.addLog('danger', '门外站着一个没有五官的人。它替你关上门，却带走了一部分记忆。', completionMinute)
-          this.changeSanity(-25)
+          this.addLog('danger', '门外站着一个没有五官的人。你违反了一条仍然有效的守则。', completionMinute)
         }
       } else {
         this.addLog('normal', '你没有回应。第四次敲门后，门外的东西慢慢离开了。', completionMinute)
       }
       this.advanceTime(5)
+      if (openDoor && this.scenario.falseHouseRuleId !== 'rule-knock' && this.phase === 'playing') {
+        this.die('违反住户守则', '门外的人替你关上房门。门再次打开时，屋里已经没有属于你的脸。')
+      }
     },
 
     returnDoll() {
@@ -293,21 +378,29 @@ export const useGameStore = defineStore('game', {
       }
     },
 
-    advanceTime(amount: number) {
+    advanceTime(amount: number, trackNpcMovement = true) {
       if (this.phase !== 'playing' || !this.scenario) return
       const previousMinute = this.minute
-      const previousNpcIds = getNpcIdsAtRoom(this.scenario, previousMinute, this.currentRoomId)
+      const previousNpcIds = trackNpcMovement
+        ? getNpcIdsAtRoom(this.scenario, previousMinute, this.currentRoomId)
+        : []
       this.minute += amount
       if (amount >= 10) this.changeSanity(-1)
       if (this.phase !== 'playing') return
 
-      const currentNpcIds = getNpcIdsAtRoom(this.scenario, this.minute, this.currentRoomId)
-      previousNpcIds.filter((id) => !currentNpcIds.includes(id)).forEach((id) => {
-        this.addLog('normal', `${npcs[id].name}没有告别，转眼便不在房间里了。`)
-      })
-      currentNpcIds.filter((id) => !previousNpcIds.includes(id)).forEach((id) => {
-        this.addLog('warning', `身后的门轻响了一声。${npcs[id].name}进入了${rooms[this.currentRoomId].name}。`)
-      })
+      if (trackNpcMovement) {
+        const currentNpcIds = getNpcIdsAtRoom(this.scenario, this.minute, this.currentRoomId)
+        previousNpcIds.filter((id) => !currentNpcIds.includes(id)).forEach((id) => {
+          this.addLog('normal', `${npcs[id].name}没有告别，转眼便不在房间里了。`)
+        })
+        currentNpcIds.filter((id) => !previousNpcIds.includes(id)).forEach((id) => {
+          this.addLog('warning', `身后的门轻响了一声。${npcs[id].name}进入了${rooms[this.currentRoomId].name}。`)
+        })
+      }
+
+      ambientEvents[this.scenario.activeRulePackId]
+        .filter((event) => previousMinute < event.minute && this.minute >= event.minute)
+        .forEach((event) => this.addLog(event.tone, `屋内异动：${event.text}`))
 
       if (previousMinute < KNOCK_MINUTE && this.minute >= KNOCK_MINUTE && !this.knockResolved) {
         this.knockPending = true
@@ -321,7 +414,7 @@ export const useGameStore = defineStore('game', {
         this.ruleProgress,
       )
       if (timedDeath) {
-        this.die('逾期未还', timedDeath)
+        this.die('逾期未还', timedDeath, true)
         return
       }
       if (this.minute >= FINAL_DEADLINE_MINUTE) {
@@ -380,17 +473,54 @@ export const useGameStore = defineStore('game', {
       if (this.phase !== 'playing') return
       const pack = rulePacks[this.scenario.activeRulePackId]
       this.phase = 'won'
-      this.endingTitle = '正门承认了你'
-      this.endingText = `你说出了${npcs[pack.monsterId].name}的名字、触发条件和错误守则。${pack.truth} 门锁第一次显露出来，天亮前的冷风从缝隙中灌入。`
+      const conclusion = `你说出了${npcs[pack.monsterId].name}的名字、触发条件和错误守则。${pack.truth}`
+      if (this.sanity <= 35) {
+        this.endingTitle = '门外仍有阴影'
+        this.endingText = `${conclusion} 门锁终于显露出来。你走进天亮前的冷风，却发现自己已经想不起镜子里的脸。`
+      } else if (this.sanity >= 70 && this.minute <= 23 * 60 + 15) {
+        this.endingTitle = '你带着真相离开'
+        this.endingText = `${conclusion} 房子还来不及抹去证据，正门便承认了你的答案。你在午夜前带着完整记忆离开。`
+      } else {
+        this.endingTitle = '正门承认了你'
+        this.endingText = `${conclusion} 门锁第一次显露出来，天亮前的冷风从缝隙中灌入。`
+      }
       this.clearSave()
     },
 
-    die(title: string, text: string) {
+    die(title: string, text: string, revealHiddenRule = false) {
+      if (this.phase !== 'playing') return
       this.phase = 'dead'
-      this.endingTitle = title
-      const reveal = this.activeRulePack ? ` 本局真正规律：${this.activeRulePack.truth}` : ''
-      this.endingText = `${text}${reveal}`
-      this.clearSave()
+      this.deathCount += 1
+      const reveal = revealHiddenRule && this.activeRulePack
+        ? ` 本局真正规律：${this.activeRulePack.truth}`
+        : ''
+      if (revealHiddenRule && this.scenario && !this.observedRulePackIds.includes(this.scenario.activeRulePackId)) {
+        this.observedRulePackIds.push(this.scenario.activeRulePackId)
+      }
+      const loopEnded = Boolean(this.scenario && this.deathCount >= this.scenario.deathLimit)
+      this.endingTitle = loopEnded ? '轮回终止' : title
+      this.endingText = loopEnded
+        ? `${text}${reveal} 这一次，客房里的床铺没有再次留下你的体温。房子已经记住了你。`
+        : `${text}${reveal}`
+      this.persist()
+    },
+
+    retryCase() {
+      if (!this.canRetryCase || !this.scenario) return
+      const seed = this.scenario.seed
+      const rememberedDeathCount = this.deathCount
+      const rememberedRulePackIds = [...this.observedRulePackIds]
+      const rememberedTruth = rememberedRulePackIds.includes(this.scenario.activeRulePackId)
+        ? this.activeRulePack?.truth ?? ''
+        : ''
+      this.startNewGame(seed)
+      this.deathCount = rememberedDeathCount
+      this.observedRulePackIds = rememberedRulePackIds
+      this.rulesBriefingPending = false
+      if (rememberedTruth) {
+        this.addLog('clue', `死亡残忆：${rememberedTruth}`)
+      }
+      this.persist()
     },
 
     resetToIntro() {

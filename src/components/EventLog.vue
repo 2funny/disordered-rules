@@ -2,6 +2,7 @@
 import { storeToRefs } from 'pinia'
 import { nextTick, ref, watch } from 'vue'
 import { useGameStore } from '../game/store'
+import HorrorMark from './HorrorMark.vue'
 
 const game = useGameStore()
 const { logs } = storeToRefs(game)
@@ -23,7 +24,11 @@ watch(() => logs.value.length, async () => {
     <h2 id="event-log-title">行动记录</h2>
     <div ref="logElement" class="event-log-scroll" aria-live="polite">
       <p v-for="entry in logs" :key="entry.id" :class="`tone-${entry.tone}`">
-        <time>{{ formatTime(entry.minute) }}</time><span>{{ entry.text }}</span>
+        <time>{{ formatTime(entry.minute) }}</time>
+        <span class="log-message">
+          <HorrorMark v-if="entry.tone === 'danger'" />
+          <span>{{ entry.text }}</span>
+        </span>
       </p>
     </div>
   </section>

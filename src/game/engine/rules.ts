@@ -1,11 +1,12 @@
 import { GIFT_DEADLINE_MINUTE, rulePacks } from '../content'
-import type { DeductionDraft, DialogueChoice, NpcId, RoomId, RulePackId, RuleProgress } from '../types'
+import type { DeductionDraft, DialogueChoice, NpcId, RequestKind, RoomId, RulePackId, RuleProgress } from '../types'
 
 export interface RuleEvaluationInput {
   activeRulePackId: RulePackId
   npcId: NpcId
   roomId: RoomId
   choice: DialogueChoice
+  requestKind: RequestKind
   progress: RuleProgress
 }
 
@@ -27,30 +28,50 @@ export function evaluateDialogueRule(input: RuleEvaluationInput): RuleEvaluation
 
   if (input.npcId === 'maid') {
     progress.consecutiveAgrees = input.choice === 'agree' ? progress.consecutiveAgrees + 1 : 0
-    if (input.activeRulePackId === 'consent' && progress.consecutiveAgrees === 2) {
-      warning = rulePacks.consent.warning
+    if (input.activeRulePackId === 'maid-agree-once' && input.choice === 'agree') {
+      deathText = rulePacks['maid-agree-once'].deathText
     }
-    if (input.activeRulePackId === 'consent' && progress.consecutiveAgrees >= 3) {
-      deathText = rulePacks.consent.deathText
+    if (input.activeRulePackId === 'maid-agree-three' && progress.consecutiveAgrees === 2) {
+      warning = rulePacks['maid-agree-three'].warning
     }
-  }
-
-  if (input.npcId === 'oldMan' && input.choice !== 'ignore') {
-    if (!progress.conversationRooms.includes(input.roomId)) {
-      progress.conversationRooms.push(input.roomId)
+    if (input.activeRulePackId === 'maid-agree-three' && progress.consecutiveAgrees >= 3) {
+      deathText = rulePacks['maid-agree-three'].deathText
     }
-    if (input.activeRulePackId === 'encounter' && progress.conversationRooms.length === 2) {
-      warning = rulePacks.encounter.warning
-    }
-    if (input.activeRulePackId === 'encounter' && progress.conversationRooms.length >= 3) {
-      deathText = rulePacks.encounter.deathText
+    if (input.activeRulePackId === 'maid-refuse' && input.choice === 'refuse') {
+      deathText = rulePacks['maid-refuse'].deathText
     }
   }
 
-  if (input.npcId === 'girl' && input.choice === 'agree' && !progress.dollReturned) {
+  if (input.npcId === 'oldMan') {
+    progress.consecutiveOldManSilences = input.choice === 'silent'
+      ? progress.consecutiveOldManSilences + 1
+      : 0
+    if (input.activeRulePackId === 'oldman-silence' && progress.consecutiveOldManSilences === 1) {
+      warning = rulePacks['oldman-silence'].warning
+    }
+    if (input.activeRulePackId === 'oldman-silence' && progress.consecutiveOldManSilences >= 2) {
+      deathText = rulePacks['oldman-silence'].deathText
+    }
+    if (input.choice !== 'silent') {
+      if (!progress.conversationRooms.includes(input.roomId)) {
+        progress.conversationRooms.push(input.roomId)
+      }
+      if (input.activeRulePackId === 'encounter' && progress.conversationRooms.length === 2) {
+        warning = rulePacks.encounter.warning
+      }
+      if (input.activeRulePackId === 'encounter' && progress.conversationRooms.length >= 3) {
+        deathText = rulePacks.encounter.deathText
+      }
+    }
+  }
+
+  if (input.npcId === 'girl' && input.requestKind === 'gift' && input.choice === 'agree' && !progress.dollReturned) {
     progress.carryingDoll = true
     receivedItem = '旧布娃娃'
     if (input.activeRulePackId === 'gift') warning = rulePacks.gift.warning
+  }
+  if (input.npcId === 'girl' && input.requestKind === 'gift' && input.choice === 'refuse' && input.activeRulePackId === 'girl-refuse-gift') {
+    deathText = rulePacks['girl-refuse-gift'].deathText
   }
 
   return { progress, warning, deathText, receivedItem }

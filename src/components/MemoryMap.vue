@@ -27,8 +27,11 @@ function roomsOnFloor(floor: 1 | 2): RoomDefinition[] {
           v-for="room in roomsOnFloor(floor)"
           :key="room.id"
           class="map-room"
-          :class="{ current: room.id === currentRoomId }"
-          :style="{ gridColumn: room.mapPosition.x + 1, gridRow: room.mapPosition.y + 1 }"
+          :class="[`room-${room.id}`, { current: room.id === currentRoomId }]"
+          :style="{
+            gridColumn: `${room.mapPosition.x + 1} / span ${room.mapPosition.width}`,
+            gridRow: `${room.mapPosition.y + 1} / span ${room.mapPosition.height}`,
+          }"
         >
           {{ room.name.replace('一楼', '').replace('二楼', '') }}
         </div>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clues, rulePacks } from '../src/game/content'
+import { ambientEvents, clues, rulePacks } from '../src/game/content'
 import { cluePlacementTiers, createScenario, isScenarioSolvable } from '../src/game/engine/scenario'
 
 describe('场景生成器', () => {
@@ -9,8 +9,8 @@ describe('场景生成器', () => {
     }
   })
 
-  it('能够覆盖三套规则包', () => {
-    const generated = new Set(Array.from({ length: 100 }, (_, index) => createScenario(index + 1).activeRulePackId))
+  it('能够覆盖全部随机规则包', () => {
+    const generated = new Set(Array.from({ length: 300 }, (_, index) => createScenario(index + 1).activeRulePackId))
     expect(generated).toEqual(new Set(Object.keys(rulePacks)))
   })
 
@@ -36,5 +36,25 @@ describe('场景生成器', () => {
     for (let seed = 1; seed <= 500; seed += 1) {
       expect(createScenario(seed).falseHouseRuleId).not.toBe('rule-midnight')
     }
+  })
+
+  it('死亡上限和NPC请求顺序在案件内固定但会随新案件变化', () => {
+    const repeated = createScenario(17017)
+    expect(createScenario(17017)).toEqual(repeated)
+    const scenarios = Array.from({ length: 40 }, (_, index) => createScenario(index + 1))
+    expect(new Set(scenarios.map((scenario) => scenario.deathLimit)).size).toBeGreaterThan(1)
+    expect(new Set(scenarios.map((scenario) => scenario.npcRequestOrders.maid.join(','))).size).toBeGreaterThan(1)
+  })
+
+  it('每套规则包都包含带血迹提示的危险事件', () => {
+    Object.values(ambientEvents).forEach((events) => {
+      expect(events).toHaveLength(3)
+      expect(events.some((event) => event.tone === 'danger')).toBe(true)
+    })
+  })
+
+  it('残缺线索不会直接写出周先生的完整死亡条件', () => {
+    expect(clues['encounter-2'].content).toContain('……')
+    expect(clues['encounter-2'].content).not.toContain('第三次取代')
   })
 })
